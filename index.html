@@ -1,0 +1,339 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>로켓 조립 시뮬레이터</title>
+<meta name="claude:search" content="실제 로켓 엔진, 연료탱크, 부스터, 탑재체를 골라 단을 쌓고 발사해 보는 2D 로켓 조립 시뮬레이터. 부품마다 설명과 비추력, 추력 같은 성능을 볼 수 있고 궤도 진입에 도전한다.">
+<style>
+:root{--bg:#0b1020;--pn:#141b31;--ln:#2a3558;--tx:#e8ecf8;--mu:#93a0c4;--ac:#ffb23e;--ok:#4ade80;--no:#fb7185}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.5 system-ui,sans-serif}
+button,select{font:inherit;color:inherit;background:#1d2745;border:1px solid var(--ln);border-radius:8px;padding:5px 10px;cursor:pointer}
+button:hover{border-color:var(--ac)}button.on{background:var(--ac);color:#111;border-color:var(--ac)}
+</style>
+</head>
+<body>
+<style>
+header{padding:10px 14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}h1{font-size:18px;margin:0 10px 0 0}
+main{display:grid;grid-template-columns:minmax(250px,1fr) minmax(260px,1fr) minmax(250px,1fr);gap:10px;padding:0 10px 14px}
+@media(max-width:860px){main{grid-template-columns:1fr}}
+section{background:var(--pn);border:1px solid var(--ln);border-radius:12px;padding:10px;min-width:0}
+h2{font-size:14px;margin:0 0 8px;color:var(--ac)}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+#list{max-height:62vh;overflow:auto}
+.it{display:block;width:100%;text-align:left;margin-bottom:5px}.it small{display:block;color:var(--mu)}
+.it.sel{border-color:var(--ac)}
+</style>
+<header><h1>🚀 로켓 조립 시뮬레이터</h1><span style="color:var(--mu)">예시 로켓:</span><span id="presets"></span></header>
+<main>
+<section><h2>1. 부품 창고</h2><div class="tabs" id="tabs"></div><div id="list"></div></section>
+<section>
+<style>
+.st{border:1px solid var(--ln);border-radius:10px;padding:8px;margin-bottom:6px;cursor:pointer}.st.on{border-color:var(--ac);background:#1b2342}
+.st .r{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.st button{padding:1px 9px}
+#view{display:block;margin:0 auto;width:100%;height:250px}
+</style>
+<h2>2. 내 로켓</h2><svg id="view" viewBox="0 0 200 300"></svg><div id="build"></div></section>
+<section>
+<style>
+.kv{display:flex;justify-content:space-between;border-bottom:1px solid var(--ln);padding:3px 0;gap:8px}.kv b{text-align:right}
+.bar{height:7px;background:#0b1020;border-radius:4px;margin:2px 0 6px}.bar i{display:block;height:100%;background:var(--ac);border-radius:4px}
+#go{width:100%;margin-top:10px;padding:10px;font-size:16px;font-weight:700;background:var(--ac);color:#111}
+.warn{color:var(--no)}.good{color:var(--ok)}
+</style>
+<h2>부품 설명</h2><div id="info">부품을 클릭하면 설명과 성능이 나와요.</div>
+<h2 style="margin-top:14px">3. 성능 분석</h2><div id="stats"></div><button id="go">발사! 🔥</button></section>
+</main>
+
+<style>
+#fl{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;z-index:9}
+#cv{flex:1;width:100%;min-height:0}
+#tel{display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;padding:8px}
+#tel div{background:var(--pn);border-radius:8px;padding:5px 8px}#tel small{color:var(--mu);display:block}
+#ctl{display:flex;gap:6px;padding:0 8px 10px;flex-wrap:wrap;align-items:center}
+#msg{padding:8px 12px;font-weight:700;min-height:38px}
+</style>
+<div id="fl"><div id="msg"></div><canvas id="cv"></canvas><div id="tel"></div>
+<div id="ctl"><span>배속</span><span id="warps"></span><button id="stage">단 분리</button><button id="back">조립실로 돌아가기</button></div></div>
+
+<script id="data">
+// [id,이름,나라,제작,연료,진공추력kN,해면추력kN,진공Isp,해면Isp,질량kg,상태,설명]
+const E=[
+['m1d','Merlin 1D','미국','SpaceX','KL',981,854,311,282,470,'운용','팰컨 9의 주력 엔진. 가스발생기 방식이며 여러 번 재사용해요.'],
+['mvac','Merlin 1D Vacuum','미국','SpaceX','KL',981,0,348,0,550,'운용','큰 노즐을 단 팰컨 9 2단 엔진. 진공에서 효율이 높아요.'],
+['r2','Raptor 2','미국','SpaceX','CH',2400,2260,350,327,1630,'운용','메탄을 쓰는 전유량 다단연소 엔진. 스타십용이에요.'],
+['r2v','Raptor Vacuum','미국','SpaceX','CH',2530,0,378,0,2000,'운용','스타십 상단의 진공용 랩터.'],
+['be4','BE-4','미국','Blue Origin','CH',2630,2400,340,310,3000,'운용','뉴글렌과 벌컨 1단의 대형 메탄 엔진.'],
+['be3u','BE-3U','미국','Blue Origin','LH',778,0,445,0,1000,'운용','뉴글렌 2단용 수소 엔진.'],
+['f1','F-1','미국','Rocketdyne','KL',7770,6770,304,263,8400,'퇴역','새턴 V 1단. 가장 강력한 단일 연소실 액체엔진 중 하나예요.'],
+['j2','J-2','미국','Rocketdyne','LH',1033,0,421,0,1790,'퇴역','새턴 V의 2, 3단 수소 엔진.'],
+['rs25','RS-25','미국','Aerojet Rocketdyne','LH',2279,1860,452,366,3530,'운용','우주왕복선 주엔진. 지금은 SLS 코어에 써요.'],
+['rs68','RS-68A','미국','Aerojet Rocketdyne','LH',3560,3137,412,362,6740,'퇴역','델타 IV의 대형 수소 엔진.'],
+['rl10','RL10','미국','Aerojet Rocketdyne','LH',110,0,465,0,300,'운용','수십 년 쓰인 고효율 상단 엔진.'],
+['ruth','Rutherford','뉴질랜드·미국','Rocket Lab','KL',26,25,343,311,35,'운용','전기모터 펌프를 쓰는 3D프린팅 소형 엔진. 일렉트론용.'],
+['arch','Archimedes','미국','Rocket Lab','CH',890,730,367,329,1500,'개발','뉴트론 로켓용 메탄 엔진. 수치는 목표값 기준의 근사치예요.'],
+['rd180','RD-180','러시아','Energomash','KL',4152,3830,338,311,5480,'운용','연소실 2개짜리 다단연소 엔진. 아틀라스 V에 쓰여요.'],
+['rd191','RD-191','러시아','Energomash','KL',2090,1920,337,311,2200,'운용','앙가라 로켓의 엔진.'],
+['rd171','RD-171M','러시아','Energomash','KL',7900,7257,337,309,9750,'제한','연소실 4개의 초대형 엔진. 제니트 계열.'],
+['rd107','RD-107A','러시아','Energomash','KL',1020,839,320,263,1090,'운용','소유스 부스터 엔진. R-7 계열의 오랜 혈통이에요.'],
+['rd0110','RD-0110','러시아','KBKhA','KL',298,0,326,0,408,'운용','소유스 상단 엔진.'],
+['rd275','RD-275M','러시아','Energomash','HG',1830,1671,316,288,1070,'제한','프로톤 1단. 독성 저장성 추진제를 써요.'],
+['nk33','NK-33','소련','Kuznetsov','KL',1638,1510,331,297,1240,'퇴역','소련 달 로켓 N1을 위해 개발한 계열.'],
+['vul','Vulcain 2.1','유럽','ArianeGroup','LH',1371,960,431,318,2000,'운용','아리안 6 코어 엔진.'],
+['vinci','Vinci','유럽','ArianeGroup','LH',180,0,457,0,550,'운용','재점화가 가능한 아리안 6 상단 엔진.'],
+['vik','Viking 5C','유럽','SEP','HG',752,678,278,249,826,'퇴역','아리안 4의 엔진.'],
+['aestus','Aestus','유럽','ArianeGroup','HG',30,0,324,0,111,'퇴역','아리안 5의 소형 상단 엔진.'],
+['kre75','KRE-075','한국','KARI·한화','KL',760,660,315,261,820,'운용','누리호 75톤급 엔진. 1단에 4기, 2단에 진공형 1기를 써요.'],
+['kre7','KRE-007','한국','KARI','KL',69,0,326,0,150,'운용','누리호 3단 7톤급 엔진.'],
+['le9','LE-9','일본','MHI','LH',1471,1220,425,370,2400,'운용','H3 1단. 팽창 블리드 방식이에요.'],
+['le5b','LE-5B','일본','MHI','LH',137,0,448,0,290,'운용','H-IIA와 H3의 상단 엔진.'],
+['yf100','YF-100','중국','CASC','KL',1340,1200,335,300,1900,'운용','창정 5·6·7호의 등유 다단연소 엔진.'],
+['yf77','YF-77','중국','CASC','LH',700,510,428,316,1100,'운용','창정 5호 코어 수소 엔진.'],
+['yf75d','YF-75D','중국','CASC','LH',88,0,442,0,265,'운용','창정 5호 상단 엔진.'],
+['tq12','TQ-12','중국','LandSpace','CH',760,670,330,285,1100,'운용','주췌 2호의 메탄 엔진.'],
+['vik4','Vikas','인도','ISRO','HG',804,680,293,262,900,'운용','PSLV, GSLV에 쓰는 저장성 추진제 엔진.'],
+['ce20','CE-20','인도','ISRO','LH',200,0,443,0,588,'운용','LVM3 상단 수소 엔진.'],
+['aj10','AJ10-190','미국','Aerojet','HG',27,0,316,0,118,'운용','우주왕복선 궤도기동용. 오리온 서비스모듈에도 써요.'],
+['nerva','NERVA XE','미국','NASA/AEC','LH',247,0,841,0,18000,'시험만','원자로로 수소를 데우는 핵열 엔진. 비행한 적은 없어요.'],
+['nstar','NSTAR 이온','미국','NASA','XE',0.092,0,3100,0,8,'운용','딥 스페이스 1, 던 탐사선의 이온 추진기. 지상 발사는 불가능해요.'],
+['next','NEXT-C 이온','미국','NASA','XE',0.236,0,4190,0,13,'운용','DART에 실린 고효율 이온 추진기.'],
+['spt','SPT-100 홀','러시아','Fakel','XE',0.083,0,1600,0,4,'운용','위성 자세·궤도 유지용 홀 추력기.']];
+// 고체모터: [id,이름,나라,추진제t,구조t,진공추력kN,진공Isp,해면Isp,상태,설명]
+const S=[
+['p80','P80','유럽',88,7.4,2260,280,260,'퇴역','베가 1단.'],
+['z40','Zefiro 40','유럽',36,3,1100,293,200,'운용','베가-C 2단.'],
+['z9','Zefiro 9','유럽',10.6,1,317,296,200,'운용','베가-C 3단.'],
+['c160','Castor 120','미국',49,4,1650,280,250,'운용','미노타우르·아테나 계열의 고체모터.'],
+['star48','Star 48B','미국',2,0.13,66,292,150,'운용','탐사선을 밀어주는 킥모터.'],
+['km1','KSLV-I 킥모터','한국',1.8,0.25,80,288,150,'퇴역','나로호 2단 고체모터.'],
+['ps1','PS1 (S139)','인도',138,30,4800,269,237,'운용','PSLV 1단.'],
+['m14','SRB-A3','일본',66,11,2150,284,260,'퇴역','H-IIA 보조 부스터로 쓰던 모터.']];
+// 연료탱크(실제 단 기준): [id,이름,연료,추진제t,구조t,지름m,설명]
+const T=[
+['f9s1','팰컨 9 1단 탱크','KL',411,21,3.7,'알루미늄-리튬 합금 탱크.'],
+['f9s2','팰컨 9 2단 탱크','KL',107,3.5,3.7,'1단과 같은 지름이라 생산이 효율적이에요.'],
+['sic','새턴 V S-IC','KL',2077,89,10,'새턴 V 1단.'],
+['sii','새턴 V S-II','LH',444,27,10,'새턴 V 2단.'],
+['sivb','새턴 V S-IVB','LH',109,9.5,6.6,'달 전이 분사를 맡은 3단.'],
+['sls','SLS 코어','LH',987,71,8.4,'SLS의 거대한 수소 탱크.'],
+['icps','ICPS','LH',29,3.2,5,'SLS Block 1 상단.'],
+['centaur','센타우르 V','LH',54,5,5.4,'벌컨의 상단. 얇은 스테인리스 구조.'],
+['sh','슈퍼헤비','CH',3400,200,9,'스타십 1단. 질량은 근사치예요.'],
+['ss','스타십 상단','CH',1200,100,9,'스타십 2단. 질량은 근사치예요.'],
+['vc','벌컨 1단','CH',455,25,5.4,'메탄 1단 탱크.'],
+['ng1','뉴글렌 1단','CH',1100,90,7,'근사치예요.'],
+['ng2','뉴글렌 2단','LH',175,15,7,'근사치예요.'],
+['nu1','누리호 1단','KL',127,9,3.5,'75톤 엔진 4기를 받치는 1단.'],
+['nu2','누리호 2단','KL',40,3,2.6,'누리호 2단.'],
+['nu3','누리호 3단','KL',10,1.5,2.6,'누리호 3단.'],
+['soy1','소유스 코어','KL',90,6,3,'R-7의 중앙 블록.'],
+['soy3','소유스 3단','KL',25,2,2.7,'블록 I.'],
+['a6c','아리안 6 코어','LH',140,14,5.4,'아리안 6 1단.'],
+['a6u','아리안 6 상단','LH',30,5,5.4,'ULPM.'],
+['pro','프로톤 1단','HG',419,29,7.4,'저장성 추진제 탱크.'],
+['gs2','PS4/GS2급 탱크','HG',42,4,2.8,'상온 저장 가능한 탱크.'],
+['el1','일렉트론 1단','KL',9.3,0.7,1.2,'탄소복합재 탱크.'],
+['el2','일렉트론 2단','KL',2,0.2,1.2,'탄소복합재 소형 탱크.'],
+['xe','제논 탱크','XE',0.45,0.05,1,'이온 추진기용 고압 탱크.']];
+// 부스터: [id,이름,추진제t,구조t,해면추력kN(1개),진공추력kN,진공Isp,해면Isp,설명]
+const B=[
+['ssrb','우주왕복선 SRB',499,91,12500,14000,268,242,'재사용하던 대형 고체 부스터.'],
+['slsb','SLS 5세그먼트 SRB',630,100,14600,16000,269,245,'왕복선 SRB를 늘린 부스터.'],
+['p120','P120C',143,11,3900,4500,279,255,'아리안 6와 베가-C가 함께 써요.'],
+['gem','GEM 63XL',48,5,1800,2060,280,250,'벌컨의 고체 부스터.'],
+['srb3','SRB-3',67,8,1900,2180,283,255,'H3의 부스터.'],
+['s200','S200',205,31,4700,5150,274,250,'인도 LVM3의 부스터.'],
+['fhb','팰컨 헤비 측면부스터',411,23,7600,8800,311,282,'팰컨 9 1단을 옆에 붙인 형태.'],
+['soyb','소유스 부스터',39,3.8,839,1020,320,263,'원뿔 모양의 액체 부스터.'],
+['cz5b','창정 5 부스터',142,13,2400,2680,335,300,'YF-100 2기짜리 액체 부스터.']];
+// 탑재체: [id,이름,질량t,설명]
+const P=[
+['cube','큐브샛 3U',0.004,'손바닥만 한 표준 초소형 위성.'],
+['sl','스타링크 위성 묶음',16,'저궤도 통신 위성 다발.'],
+['nx','차세대소형위성급',0.18,'소형 과학·기술 검증 위성.'],
+['hub','허블 우주망원경',11.1,'1990년 발사된 우주망원경.'],
+['jw','제임스 웹 망원경',6.2,'적외선 우주망원경.'],
+['dan','다누리',0.68,'한국의 달 궤도선.'],
+['drg','드래곤 우주선',12,'사람과 화물을 ISS로 나르는 캡슐.'],
+['soyc','소유스 우주선',7.1,'3인승 유인 우주선.'],
+['apo','아폴로 CSM+LM',45,'달에 다녀온 우주선 조합.'],
+['ori','오리온',26,'아르테미스 유인 우주선.'],
+['iss','우주정거장 모듈',20,'큰 거주·실험 모듈.'],
+['big','초대형 화물',100,'스타십급에 도전하는 화물.']];
+</script>
+
+<script id="sim">
+const G0=9.80665,MU=3.986004e14,RE=6371000;
+const FUEL={KL:'등유+액체산소',LH:'액체수소+액체산소',CH:'메탄+액체산소',HG:'저장성(자연발화)',XE:'제논',SO:'고체'};
+const eng=id=>E.find(x=>x[0]===id),sol=id=>S.find(x=>x[0]===id),tk=id=>T.find(x=>x[0]===id),bo=id=>B.find(x=>x[0]===id),pl=id=>P.find(x=>x[0]===id);
+// 단 하나의 성능 (질량 kg, 추력 N)
+function stageOf(s){
+ if(s.solid){const m=sol(s.solid);return{prop:m[3]*1000,dry:m[4]*1000,Fv:m[5]*1000,Fs:m[5]*1000*m[7]/m[6],Iv:m[6],Is:m[7],solid:true}}
+ const e=eng(s.e),t=tk(s.t),n=s.n;const Is=e[8]||Math.min(120,e[7]*.35);
+ return{prop:t[3]*1000,dry:t[4]*1000+e[9]*n,Fv:e[5]*1000*n,Fs:(e[6]?e[6]:e[5]*Is/e[7])*1000*n,Iv:e[7],Is}
+}
+function boosterOf(r){if(!r.b||!r.bn)return null;const b=bo(r.b),n=r.bn;return{prop:b[2]*1000*n,dry:b[3]*1000*n,Fs:b[4]*1000*n,Fv:b[5]*1000*n,Iv:b[6],Is:b[7]}}
+function newFlight(r){
+ const st=r.stages.map(stageOf),b=boosterOf(r);
+ return{t:0,x:0,y:RE+1,vx:408,vy:0,st,i:0,b,pay:pl(r.p)[2]*1000,fair:r.p==='cube'?100:1900,done:'',log:[],maxq:0,thr:0,ap:0,pe:-RE}
+}
+function mass(f){let m=f.pay+f.fair;for(let k=f.i;k<f.st.length;k++)m+=f.st[k].prop+f.st[k].dry;if(f.b)m+=f.b.prop+f.b.dry;return m}
+function orbit(f){
+ const r=Math.hypot(f.x,f.y),v2=f.vx**2+f.vy**2,en=v2/2-MU/r,h=f.x*f.vy-f.y*f.vx;
+ const e=Math.sqrt(Math.max(0,1+2*en*h*h/MU**2)),p=h*h/MU;
+ return{pe:p/(1+e)-RE,ap:en<0?p/(1-e)-RE:Infinity}
+}
+function separate(f){if(f.i<f.st.length-1){f.i++;f.log.push(`${f.i}단 분리, ${f.i+1}단 점화`);}}
+function step(f,dt){
+ if(f.done)return;
+ const r=Math.hypot(f.x,f.y),h=r-RE,ux=f.x/r,uy=f.y/r,tx=uy,ty=-ux;
+ const rho=h<150000?1.225*Math.exp(-h/8500):0,pr=Math.exp(-h/8500);
+ const air=408*r/RE,rvx=f.vx-(h<150000?air*tx:0),rvy=f.vy-(h<150000?air*ty:0),va=Math.hypot(rvx,rvy);
+ const m=mass(f),s=f.st[f.i];
+ // 추력
+ const src=[s];if(f.b&&f.i===0)src.push(f.b);
+ let F=0,fl=[];
+ for(const c of src){if(c.prop<=0){fl.push(0);continue}const T_=c.Fv+(c.Fs-c.Fv)*pr,I=c.Iv+(c.Is-c.Iv)*pr;fl.push(T_/(I*G0));F+=T_}
+ const lim=4.5*G0*m,k=F>lim?lim/F:1;F*=k;
+ // 유도: 처음엔 서서히 눕히고, 45km 위에서는 목표고도 200km를 향해 자동 조종
+ const vr=f.vx*ux+f.vy*uy,vt=f.vx*tx+f.vy*ty,a=F/m;
+ let el;
+ if(h<45000){el=Math.PI/2*(1-Math.min(.82,Math.pow(Math.max(0,h-800)/70000,.55)))}
+ else{const want=(200000-h)/6400-vr/40,need=MU/r**2-vt*vt/r+want;el=Math.asin(Math.max(-.5,Math.min(.92,a>0?need/a:0)))}
+ const dx=Math.cos(el)*tx+Math.sin(el)*ux,dy=Math.cos(el)*ty+Math.sin(el)*uy;
+ const q=.5*rho*va*va;f.maxq=Math.max(f.maxq,q);
+ const dia=f.dia||4,drag=q*.4*Math.PI*(dia/2)**2;
+ const g=MU/r**2;
+ let ax=a*dx-g*ux-(va?drag*rvx/va/m:0),ay=a*dy-g*uy-(va?drag*rvy/va/m:0);
+ if(h<=1.5&&vr<=0&&a*Math.sin(el)<g){ // 발사대 위
+  if(f.t>6){f.done=f.t<15?'❌ 이륙 실패: 추력이 무게보다 작아요. 엔진을 늘리거나 가볍게 만드세요.':'💥 추락했어요.'}
+  ax=ay=0;f.vx=408*tx;f.vy=408*ty}
+ f.vx+=ax*dt;f.vy+=ay*dt;f.x+=f.vx*dt;f.y+=f.vy*dt;f.t+=dt;
+ src.forEach((c,j)=>{c.prop=Math.max(0,c.prop-fl[j]*k*dt)});
+ f.thr=F;f.g=a/G0;f.v=Math.hypot(f.vx,f.vy);f.h=Math.hypot(f.x,f.y)-RE;f.q=q;
+ const o=orbit(f);f.pe=o.pe;f.ap=o.ap;
+ if(f.fair&&f.h>110000){f.fair=0;f.log.push('페어링 분리')}
+ if(f.b&&f.b.prop<=0){f.b=null;f.log.push('부스터 분리')}
+ if(s.prop<=0&&!(f.b&&f.i===0))separate(f);
+ if(f.pe>160000)f.done=`🎉 궤도 진입 성공! 근지점 ${(f.pe/1000).toFixed(0)}km. 남은 연료로 더 멀리 갈 수도 있어요.`;
+ else if(f.h<0)f.done='💥 지면에 충돌했어요. 추력이나 연료(Δv)를 늘려보세요.';
+ else if(!f.b&&f.i===f.st.length-1&&f.st[f.i].prop<=0&&f.pe<120000)f.done=`🛰️ 연료 소진. 준궤도 비행: 속도 ${(f.v/1000).toFixed(2)} km/s (궤도에는 약 7.8 km/s 필요)`;
+ else if(f.t>3000)f.done='⏱️ 추력이 너무 약해 궤도에 오르지 못했어요.';
+}
+// 구간별 이상적 Δv (진공 Isp 기준)
+function analyze(r){
+ const f=newFlight(r);let dv=0;const per=[];
+ for(let i=0;i<f.st.length;i++){
+  f.i=i;const s=f.st[i];let d=0;
+  if(i===0&&f.b){const b=f.b,ms=s.Fv/(s.Iv*G0),mb=b.Fv/(b.Iv*G0),tb=Math.min(b.prop/mb,1e9),cu=Math.min(s.prop,ms*tb),m0=mass(f),m1=m0-b.prop-cu;
+   d+=(s.Fv+b.Fv)/(ms+mb)*Math.log(m0/m1);s.prop-=cu;f.b=null}
+  const m0=mass(f);d+=s.Iv*G0*Math.log(m0/(m0-s.prop));per.push(d);dv+=d
+ }
+ const g=newFlight(r);const F=g.st[0].Fs+(g.b?g.b.Fs:0);
+ return{dv,per,m:mass(g),twr:F/(mass(g)*G0)}
+}
+</script>
+
+<script>
+const $=i=>document.getElementById(i),fmt=n=>n.toLocaleString('ko-KR',{maximumFractionDigits:2});
+const S2=(e,n,t)=>({e,n,t});
+const PRE={'팰컨 9':{stages:[S2('m1d',9,'f9s1'),S2('mvac',1,'f9s2')],b:'',bn:0,p:'drg'},
+'누리호':{stages:[S2('kre75',4,'nu1'),S2('kre75',1,'nu2'),S2('kre7',1,'nu3')],b:'',bn:0,p:'nx'},
+'새턴 V':{stages:[S2('f1',5,'sic'),S2('j2',5,'sii'),S2('j2',1,'sivb')],b:'',bn:0,p:'apo'},
+'SLS':{stages:[S2('rs25',4,'sls'),S2('rl10',1,'icps')],b:'slsb',bn:2,p:'ori'},
+'스타십':{stages:[S2('r2',33,'sh'),S2('r2v',6,'ss')],b:'',bn:0,p:'big'}};
+const clone=o=>JSON.parse(JSON.stringify(o));
+let rk=clone(PRE['팰컨 9']),sel=0,tab='eng',cur=null;
+const TABS={eng:'액체·특수 엔진',sol:'고체모터',tank:'연료탱크',boo:'부스터',pay:'탑재체'};
+const LIST={eng:E,sol:S,tank:T,boo:B,pay:P};
+function sub(k,x){
+ if(k==='eng')return`${x[2]} · ${FUEL[x[4]]} · Isp ${x[7]}초`;
+ if(k==='sol')return`${x[2]} · 추진제 ${x[3]}t`;
+ if(k==='tank')return`${FUEL[x[2]]} · 추진제 ${x[3]}t`;
+ if(k==='boo')return`추진제 ${x[2]}t · 추력 ${fmt(x[4])}kN`;
+ return`${fmt(x[2])}t`}
+const kv=(a,b)=>`<div class="kv"><span>${a}</span><b>${b}</b></div>`;
+const meter=(l,v,max,txt)=>kv(l,txt)+`<div class="bar"><i style="width:${Math.min(100,v/max*100)}%"></i></div>`;
+function info(k,x){
+ let h=`<b style="font-size:16px">${x[1]}</b><p>${x[x.length-1]}</p>`;
+ if(k==='eng')h+=kv('나라 · 제작',x[2]+' · '+x[3])+kv('연료',FUEL[x[4]])+kv('상태',x[10])+meter('효율(진공 Isp)',x[7],470,x[7]+'초'+(x[7]>470?' (최상급)':''))+kv('해면 Isp',x[8]?x[8]+'초':'진공 전용')+meter('진공 추력',x[5],8000,fmt(x[5])+' kN')+kv('해면 추력',x[6]?fmt(x[6])+' kN':'—')+kv('엔진 질량',fmt(x[9])+' kg')+meter('추력/중량비',x[5]*1000/(x[9]*G0),200,fmt(x[5]*1000/(x[9]*G0)));
+ if(k==='sol')h+=kv('나라',x[2])+kv('상태',x[8])+meter('효율(진공 Isp)',x[6],470,x[6]+'초')+meter('추력',x[5],8000,fmt(x[5])+' kN')+kv('추진제 / 구조',`${x[3]}t / ${x[4]}t`)+kv('추진제 비율',fmt(x[3]/(x[3]+x[4])*100)+'%');
+ if(k==='tank')h+=kv('연료',FUEL[x[2]])+kv('추진제',x[3]+'t')+kv('구조 질량',x[4]+'t')+kv('지름',x[5]+'m')+meter('추진제 비율(높을수록 좋음)',x[3]/(x[3]+x[4]),1,fmt(x[3]/(x[3]+x[4])*100)+'%');
+ if(k==='boo')h+=meter('효율(진공 Isp)',x[6],470,x[6]+'초')+meter('해면 추력(1개)',x[4],15000,fmt(x[4])+' kN')+kv('추진제 / 구조',`${x[2]}t / ${x[3]}t`);
+ if(k==='pay')h+=kv('질량',fmt(x[2])+'t');
+ $('info').innerHTML=h+'<small style="color:var(--mu)">수치는 공개 자료 기반 근사치예요.</small>'}
+function pick(k,x){
+ info(k,x);const s=rk.stages[sel];
+ if(k==='eng'){if(s.solid||tk(s.t)[2]!==x[4]){const t=T.find(t=>t[2]===x[4]&&(x[4]!=='LH'||t[0]==='icps')&&(x[4]!=='KL'||t[0]==='f9s2'))||T.find(t=>t[2]===x[4]);rk.stages[sel]={e:x[0],n:1,t:t[0]}}else s.e=x[0]}
+ if(k==='sol')rk.stages[sel]={solid:x[0]};
+ if(k==='tank'){if(s.solid||eng(s.e)[4]!==x[2]){const e=E.find(e=>e[4]===x[2]);rk.stages[sel]={e:e[0],n:1,t:x[0]}}else s.t=x[0]}
+ if(k==='boo'){rk.b=x[0];rk.bn=rk.bn||2}
+ if(k==='pay')rk.p=x[0];
+ render()}
+function draw(){
+ const parts=rk.stages.map(s=>s.solid?{len:sol(s.solid)[3],d:3,n:1,s:true}:{len:tk(s.t)[3],d:tk(s.t)[5],n:s.n});
+ const raw=parts.map(p=>Math.max(22,Math.cbrt(p.len)*11)),sum=raw.reduce((a,b)=>a+b,0),sc=Math.min(1,215/sum);
+ let y=265,o='';
+ parts.forEach((p,i)=>{const h=raw[i]*sc,w=Math.min(64,14+p.d*5);y-=h;
+  o+=`<rect x="${100-w/2}" y="${y}" width="${w}" height="${h-2}" rx="3" fill="${p.s?'#c9a27a':'#dfe4f2'}" stroke="${i===sel?'#ffb23e':'#66749c'}" stroke-width="${i===sel?3:1}"/><text x="100" y="${y+h/2+4}" text-anchor="middle" font-size="11" fill="#222">${i+1}단</text>`;
+  const n=Math.min(p.n,7);for(let k=0;k<n;k++){const ex=100-w/2+(k+.5)*w/n;o+=`<path d="M${ex-2} ${y+h-2}l-2 7h8l-2-7z" fill="#777f99"/>`}
+  if(i===0&&rk.bn){const bw=Math.min(20,w/2),bh=h*.85;for(let k=0;k<rk.bn;k++){const side=k%2?1:-1,off=w/2+1+Math.floor(k/2)*(bw+1),bx=side>0?100+off:100-off-bw;o+=`<path d="M${bx} ${y+h-bh}l${bw/2} -10l${bw/2} 10v${bh}h-${bw}z" fill="#e58b4a"/>`}}});
+ const top=parts[parts.length-1],w=Math.min(64,14+top.d*5);
+ o+=`<path d="M${100-w/2} ${y}Q${100-w/2} ${y-25} 100 ${y-36}Q${100+w/2} ${y-25} ${100+w/2} ${y}Z" fill="#8fb4ff"/>`;
+ $('view').innerHTML=o}
+function render(){
+ $('tabs').innerHTML='';for(const k in TABS){const b=document.createElement('button');b.textContent=`${TABS[k]} ${LIST[k].length}`;b.className=k===tab?'on':'';b.onclick=()=>{tab=k;render()};$('tabs').append(b)}
+ const s=rk.stages[sel],used=[s.e,s.t,s.solid,rk.b,rk.p],st=$('list').scrollTop;$('list').innerHTML='';
+ for(const x of LIST[tab]){const b=document.createElement('button');b.className='it'+(used.includes(x[0])?' sel':'');b.innerHTML=`${x[1]}<small>${sub(tab,x)}</small>`;b.onclick=()=>pick(tab,x);$('list').append(b)}
+ $('list').scrollTop=st;
+ const B_=$('build');B_.innerHTML='';
+ const btn=(t,fn)=>{const b=document.createElement('button');b.textContent=t;b.onclick=ev=>{ev.stopPropagation();fn();render()};return b};
+ const top=document.createElement('div');top.className='st';top.innerHTML=`🛰️ 탑재체: <b>${pl(rk.p)[1]}</b>`;top.onclick=()=>{tab='pay';info('pay',pl(rk.p));render()};B_.append(top);
+ for(let i=rk.stages.length-1;i>=0;i--){const c=rk.stages[i],d=document.createElement('div');d.className='st'+(i===sel?' on':'');
+  d.innerHTML=`<b>${i+1}단</b> ${c.solid?sol(c.solid)[1]+' (고체)':eng(c.e)[1]+' ×'+c.n+'<br><small>'+tk(c.t)[1]+'</small>'}<div class="r"></div>`;
+  d.onclick=()=>{sel=i;if(c.solid)info('sol',sol(c.solid));else info('eng',eng(c.e));render()};
+  const row=d.querySelector('.r');
+  if(!c.solid)row.append(btn('엔진 −',()=>c.n=Math.max(1,c.n-1)),btn('엔진 +',()=>c.n=Math.min(40,c.n+1)),btn('탱크 설명',()=>{sel=i;info('tank',tk(c.t))}));
+  if(rk.stages.length>1)row.append(btn('단 삭제',()=>{rk.stages.splice(i,1);sel=0}));
+  B_.append(d)}
+ const bd=document.createElement('div');bd.className='st';bd.innerHTML=`<b>부스터</b> ${rk.bn?bo(rk.b)[1]+' ×'+rk.bn:'없음'}<div class="r"></div>`;
+ bd.onclick=()=>{tab='boo';if(rk.bn)info('boo',bo(rk.b));render()};
+ bd.querySelector('.r').append(btn('−2',()=>rk.bn=Math.max(0,rk.bn-2)),btn('+2',()=>{rk.b=rk.b||'p120';rk.bn=Math.min(6,rk.bn+2)}));B_.append(bd);
+ if(rk.stages.length<4)B_.append(btn('+ 위에 단 추가',()=>{rk.stages.push({e:'rl10',n:1,t:'icps'});sel=rk.stages.length-1}));
+ const a=analyze(rk);
+ const bad=a.twr<1.05?['warn','이륙 불가: 추력/무게비를 1.2 이상으로 만드세요.']:a.dv<9000?['warn','Δv(속도 변화량) 부족: 저궤도에는 보통 9,000~9,500 m/s가 필요해요.']:['good','궤도에 도전할 만해요!'];
+ $('stats').innerHTML=kv('총 질량',fmt(a.m/1000)+' t')+kv('이륙 추력/무게비',fmt(a.twr))+kv('총 Δv (속도 변화량)',fmt(Math.round(a.dv))+' m/s')+a.per.map((v,i)=>kv(`　${i+1}단 Δv (속도 변화량)`,fmt(Math.round(v))+' m/s')).join('')+`<p class="${bad[0]}">${bad[1]}</p>`;
+ draw()}
+for(const n in PRE){const b=document.createElement('button');b.textContent=n;b.onclick=()=>{rk=clone(PRE[n]);sel=0;render()};$('presets').append(b,' ')}
+// 비행 화면
+let warp=5,trail=[],raf=0,last=0;
+for(const w of[1,5,20,60]){const b=document.createElement('button');b.textContent=w+'×';b.className=w===warp?'on':'';b.onclick=()=>{warp=w;[...$('warps').children].forEach(c=>c.className=c===b?'on':'')};$('warps').append(b,' ')}
+$('go').onclick=()=>{cur=newFlight(rk);const s=rk.stages[0];cur.dia=s.solid?3:tk(s.t)[5];trail=[];$('fl').style.display='flex';last=performance.now();cancelAnimationFrame(raf);raf=requestAnimationFrame(loop)};
+$('back').onclick=()=>{cancelAnimationFrame(raf);$('fl').style.display='none';cur=null};
+$('stage').onclick=()=>{if(!cur||cur.done)return;if(cur.b){cur.b=null;cur.log.push('부스터 분리')}else separate(cur)};
+function loop(now){
+ const f=cur;if(!f)return;let sim=Math.min(.05,(now-last)/1000)*warp;last=now;
+ while(sim>0){step(f,Math.min(.1,sim));sim-=.1}
+ const ang=Math.atan2(f.x,f.y),h=Math.max(0,f.h||0),p=[ang*RE,h];
+ if(!trail.length||f.t-trail.t>1){trail.push(p);trail.t=f.t}
+ const c=$('cv'),W=c.width=c.clientWidth,H=c.height=c.clientHeight,x=c.getContext('2d');
+ const sky=Math.max(0,1-h/80000);x.fillStyle=`rgb(${8+80*sky},${12+140*sky},${30+200*sky})`;x.fillRect(0,0,W,H);
+ if(sky<.6){x.fillStyle='#fff';for(let i=0;i<70;i++)x.fillRect((i*137)%W,(i*89)%H,1.5,1.5)}
+ const mh=Math.max(2000,h*1.3,240000*Math.min(1,h/60000)),mw=Math.max(mh*1.2,p[0]*1.15),sx=v=>20+v/mw*(W-40),sy=v=>H-30-v/mh*(H-50);
+ x.fillStyle='#2f7d4f';x.fillRect(0,H-30,W,30);
+ x.strokeStyle='#ffffff55';x.setLineDash([4,4]);if(mh>150000){x.beginPath();x.moveTo(0,sy(200000));x.lineTo(W,sy(200000));x.stroke();x.fillStyle='#fff';x.fillText('목표 200km',8,sy(200000)-4)}x.setLineDash([]);
+ x.strokeStyle='#ffb23e';x.lineWidth=2;x.beginPath();trail.forEach((q,i)=>x[i?'lineTo':'moveTo'](sx(q[0]),sy(q[1])));x.lineTo(sx(p[0]),sy(p[1]));x.stroke();
+ const prev=trail[trail.length-2]||[p[0],p[1]-1],rot=Math.atan2(sx(p[0])-sx(prev[0]),-(sy(p[1])-sy(prev[1])))||0;
+ x.save();x.translate(sx(p[0]),sy(p[1]));x.rotate(f.t<8?0:rot);
+ if(f.thr>0&&!f.done){x.fillStyle='#ff8a2a';x.beginPath();x.moveTo(-4,8);x.lineTo(0,20+Math.random()*10);x.lineTo(4,8);x.fill()}
+ x.fillStyle='#fff';x.beginPath();x.moveTo(0,-16);x.lineTo(5,-6);x.lineTo(5,9);x.lineTo(-5,9);x.lineTo(-5,-6);x.fill();x.restore();
+ const km=v=>isFinite(v)?Math.max(0,v/1000).toFixed(0)+' km':'탈출';
+ $('tel').innerHTML=[['시간',f.t.toFixed(0)+'초'],['고도',(h/1000).toFixed(1)+' km'],['속도',((f.v||0)/1000).toFixed(2)+' km/s'],['가속도',(f.thr?f.g:0).toFixed(1)+' g'],['단',(f.i+1)+' / '+f.st.length],['남은 연료',(f.st[f.i].prop/1000).toFixed(1)+' t'],['원지점',km(f.ap)],['근지점',km(f.pe)]].map(a=>`<div><small>${a[0]}</small><b>${a[1]}</b></div>`).join('');
+ $('msg').textContent=f.done||f.log[f.log.length-1]||'발사!';
+ if(!f.done)raf=requestAnimationFrame(loop)}
+const boot=d=>{if(d&&d.rk){rk=d.rk;sel=d.sel;tab=d.tab}render()};
+window.claude?.hot?.snapshot?.(()=>({rk,sel,tab}));
+window.claude?.hot?.ready?window.claude.hot.ready(boot):boot(window.claude?.hot?.data);
+</script>
+</body>
+</html>
